@@ -241,8 +241,8 @@ export const GuruPage: React.FC = () => {
       setResetTarget(null);
       return;
     }
-    if (newPassword.trim().length < 4) {
-      showToast('Password baru minimal 4 karakter.', 'error');
+    if (newPassword.trim().length < 8) {
+      showToast('Password baru minimal 8 karakter.', 'error');
       return;
     }
     saveAccount({...acc, password: newPassword.trim()}, false);

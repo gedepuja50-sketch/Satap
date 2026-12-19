@@ -1,15 +1,12 @@
 // Konteks terpusat aplikasi Sistem Manajemen Sekolah SMPN Satu Atap Besakih
 
-import React, {createContext, useCallback, useContext, useEffect, useMemo, useState} from 'react';
-import {createInitialSeedState} from '../data/seedData';
-import {clearAllMediaFiles, compressImageToDataUrl} from '../services/mediaDb';
-import {
-  loadSavedSessionUserId,
-  loadSavedTheme,
-  localStorageAdapter,
-  saveSessionUserId,
-  saveTheme,
-} from '../services/storageAdapter';
+import React, {createContext, useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react';
+import {DEFAULT_SCHOOL_LOGO} from '../data/defaultLogo';
+import {createEmptyState} from '../data/emptyState';
+import {api, ApiError} from '../services/api';
+import {compressImageToDataUrl} from '../services/mediaDb';
+import {diffState, SyncQueue} from '../services/sync';
+import {loadSavedTheme, saveTheme} from '../services/storageAdapter';
 import {
   ActivityLog,
   AdminGuruEntry,
@@ -68,8 +65,13 @@ interface SchoolContextValue {
   periodSiswas: Siswa[];
   theme: 'light' | 'dark';
   toggleTheme: () => void;
-  login: (username: string, password: string) => {ok: boolean; message?: string};
-  logout: () => void;
+  login: (username: string, password: string) => Promise<{ok: boolean; message?: string}>;
+  changeOwnPassword: (oldPassword: string, newPassword: string) => Promise<{ok: boolean; message?: string}>;
+  bootStatus: 'loading' | 'ready' | 'error';
+  bootError: string;
+  retryBoot: () => void;
+  syncing: boolean;
+  logout: () => void | Promise<void>;
   showToast: (message: string, type?: ToastItem['type']) => void;
   confirmDelete: (title: string, description: string, onConfirm: () => void, confirmLabel?: string) => void;
   updateLogoFromFile: (file: File) => Promise<void>;
@@ -152,10 +154,13 @@ interface SchoolContextValue {
 const SchoolContext = createContext<SchoolContextValue | null>(null);
 
 export const SchoolProvider: React.FC<{children: React.ReactNode}> = ({children}) => {
-  const [state, setState] = useState<SchoolDatabaseState>(() =>
-    localStorageAdapter.loadState(createInitialSeedState())
-  );
-  const [sessionUserId, setSessionUserId] = useState<string | null>(() => loadSavedSessionUserId());
+  const [state, setState] = useState<SchoolDatabaseState>(() => createEmptyState());
+  const [me, setMe] = useState<UserAccount | null>(null);
+  const [bootStatus, setBootStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [bootError, setBootError] = useState('');
+  const [syncing, setSyncing] = useState(false);
+  // Snapshot terakhir yang diketahui sama dengan server; null = belum login / belum dimuat
+  const syncedRef = useRef<SchoolDatabaseState | null>(null);
   const [selectedPeriodId, setSelectedPeriodId] = useState<string>(() => state.activePeriodId);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => loadSavedTheme());
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -183,9 +188,87 @@ export const SchoolProvider: React.FC<{children: React.ReactNode}> = ({children}
     saveTheme(theme);
   }, [theme]);
 
+  // === SINKRONISASI KE SERVER ===
+  const toastRef = useRef<(m: string, t?: ToastItem['type']) => void>(() => {});
+  const applyServerState = useCallback((s: SchoolDatabaseState, user: UserAccount) => {
+    syncedRef.current = s;
+    setMe({...user, password: ''});
+    setState(s);
+    setSelectedPeriodId(s.activePeriodId);
+  }, []);
+
+  const resetToLoggedOut = useCallback((activePeriod: SchoolDatabaseState['periods'][number] | null, pub?: {schoolProfile: SchoolDatabaseState['schoolProfile']; loginConfig: SchoolDatabaseState['loginConfig']}) => {
+    syncedRef.current = null;
+    setMe(null);
+    const empty = createEmptyState(activePeriod);
+    setState(pub ? {...empty, schoolProfile: pub.schoolProfile, loginConfig: pub.loginConfig} : empty);
+    setSelectedPeriodId(empty.activePeriodId);
+  }, []);
+
+  const loadAll = useCallback(async () => {
+    setBootStatus('loading');
+    setBootError('');
+    try {
+      const pub = await api.publicInfo();
+      try {
+        const {state: s, user} = await api.state();
+        applyServerState(s, user);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 401) resetToLoggedOut(pub.activePeriod, pub);
+        else throw e;
+      }
+      setBootStatus('ready');
+    } catch (e) {
+      setBootError(e instanceof Error ? e.message : 'Gagal memuat data dari server.');
+      setBootStatus('error');
+    }
+  }, [applyServerState, resetToLoggedOut]);
+
   useEffect(() => {
-    localStorageAdapter.saveState(state);
-  }, [state]);
+    void loadAll();
+  }, [loadAll]);
+
+  const queueRef = useRef<SyncQueue | null>(null);
+  if (!queueRef.current) {
+    queueRef.current = new SyncQueue(
+      (ops) => api.batch(ops),
+      (e) => {
+        if (e instanceof ApiError && e.status === 401) {
+          toastRef.current('Sesi Anda berakhir. Silakan masuk kembali.', 'warning');
+        } else {
+          toastRef.current(
+            `Perubahan gagal disimpan ke server: ${e instanceof Error ? e.message : 'kesalahan tidak dikenal'}. Data dimuat ulang.`,
+            'error'
+          );
+        }
+        void loadAllRef.current();
+      },
+      setSyncing
+    );
+  }
+  const loadAllRef = useRef(loadAll);
+  loadAllRef.current = loadAll;
+
+  useEffect(() => {
+    const synced = syncedRef.current;
+    if (!synced || synced === state || !me) return;
+    const ops = diffState(synced, state, me.id);
+    syncedRef.current = state;
+    if (ops.length === 0) return;
+    const hasPassword = ops.some((o) => o.op === 'userPut' && (o.user as {password?: string}).password);
+    queueRef.current!.push(ops);
+    if (hasPassword) {
+      // Jangan simpan password teks biasa di memori setelah dikirim
+      void queueRef.current!.flush().then(() => {
+        setState((prev) => {
+          if (!prev.accounts.some((a) => a.password)) return prev;
+          const cleaned = {...prev, accounts: prev.accounts.map((a) => (a.password ? {...a, password: ''} : a))};
+          syncedRef.current = cleaned;
+          return cleaned;
+        });
+      });
+    }
+  }, [state, me]);
 
   const activePeriod = useMemo(() => {
     return (
@@ -200,10 +283,10 @@ export const SchoolProvider: React.FC<{children: React.ReactNode}> = ({children}
   }, [state.periods, selectedPeriodId, activePeriod]);
 
   const currentUser = useMemo(() => {
-    if (!sessionUserId) return null;
-    const found = state.accounts.find((a) => a.id === sessionUserId && a.active);
-    return found || null;
-  }, [sessionUserId, state.accounts]);
+    if (!me) return null;
+    // Admin memuat daftar akun; pengguna lain hanya punya data sesinya sendiri
+    return state.accounts.find((a) => a.id === me.id) || me;
+  }, [me, state.accounts]);
 
   const periodGurus = useMemo(() => {
     return state.gurus.filter((g) => g.periodId === selectedPeriod.id);
@@ -244,6 +327,8 @@ export const SchoolProvider: React.FC<{children: React.ReactNode}> = ({children}
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3600);
   }, []);
+
+  toastRef.current = showToast;
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -295,41 +380,60 @@ export const SchoolProvider: React.FC<{children: React.ReactNode}> = ({children}
   }, []);
 
   const login = useCallback(
-    (username: string, password: string) => {
-      const trimmed = username.trim().toLowerCase();
-      const found = state.accounts.find(
-        (a) => a.username.toLowerCase() === trimmed && a.password === password
-      );
-      if (!found) {
-        return {ok: false, message: 'Username atau kata sandi salah. Silakan periksa kembali.'};
+    async (username: string, password: string) => {
+      try {
+        const {user} = await api.login(username.trim(), password);
+        const {state: s} = await api.state();
+        applyServerState(s, user);
+        setState((prev) => ({
+          ...prev,
+          activityLogs: [
+            {
+              id: `log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              timestamp: new Date().toISOString(),
+              userId: user.id,
+              userName: user.namaLengkap,
+              role: user.role,
+              action: 'LOGIN' as const,
+              entity: 'Autentikasi',
+              detail: `${user.namaLengkap} (${user.role}) masuk ke sistem.`,
+            },
+            ...prev.activityLogs,
+          ].slice(0, 200),
+        }));
+        showToast(`Selamat datang, ${user.namaLengkap}`, 'success');
+        return {ok: true};
+      } catch (e) {
+        return {ok: false, message: e instanceof Error ? e.message : 'Gagal masuk.'};
       }
-      if (!found.active) {
-        return {ok: false, message: 'Akun ini sedang dinonaktifkan oleh Administrator.'};
-      }
-      setSessionUserId(found.id);
-      saveSessionUserId(found.id);
-      setSelectedPeriodId(state.activePeriodId);
-      setState((prev) => ({
-        ...prev,
-        activityLogs: appendLog(
-          prev,
-          'LOGIN',
-          'Autentikasi',
-          `${found.namaLengkap} (${found.role}) masuk ke sistem.`,
-          found
-        ),
-      }));
-      showToast(`Selamat datang, ${found.namaLengkap}`, 'success');
-      return {ok: true};
     },
-    [state.accounts, state.activePeriodId, appendLog, showToast]
+    [applyServerState, showToast]
   );
 
-  const logout = useCallback(() => {
-    setSessionUserId(null);
-    saveSessionUserId(null);
+  const logout = useCallback(async () => {
+    await queueRef.current?.flush();
+    try {
+      await api.logout();
+    } catch {
+      /* sesi tetap dibersihkan di klien */
+    }
+    try {
+      const pub = await api.publicInfo();
+      resetToLoggedOut(pub.activePeriod, pub);
+    } catch {
+      resetToLoggedOut(null);
+    }
     showToast('Anda telah keluar dari sistem.', 'info');
-  }, [showToast]);
+  }, [resetToLoggedOut, showToast]);
+
+  const changeOwnPassword = useCallback(async (oldPassword: string, newPassword: string) => {
+    try {
+      await api.changePassword(oldPassword, newPassword);
+      return {ok: true};
+    } catch (e) {
+      return {ok: false, message: e instanceof Error ? e.message : 'Gagal mengubah kata sandi.'};
+    }
+  }, []);
 
   // === PERIODE PENDIDIKAN ===
   const createPeriod = useCallback(
@@ -516,10 +620,9 @@ export const SchoolProvider: React.FC<{children: React.ReactNode}> = ({children}
   );
 
   const resetLogoToDefault = useCallback(() => {
-    const seed = createInitialSeedState();
     setState((prev) => ({
       ...prev,
-      schoolProfile: {...prev.schoolProfile, logoDataUrl: seed.schoolProfile.logoDataUrl},
+      schoolProfile: {...prev.schoolProfile, logoDataUrl: DEFAULT_SCHOOL_LOGO},
       activityLogs: appendLog(prev, 'UBAH', 'Logo Sekolah', 'Mengembalikan logo sekolah ke logo bawaan.'),
     }));
     showToast('Logo sekolah dikembalikan ke logo bawaan.', 'info');
@@ -1487,33 +1590,45 @@ export const SchoolProvider: React.FC<{children: React.ReactNode}> = ({children}
   );
 
   const restoreFromBackup = useCallback(
-    (newState: SchoolDatabaseState) => {
-      const restoreLog: ActivityLog = {
-        id: `log_restore_${Date.now()}`,
-        timestamp: new Date().toISOString(),
-        userId: currentUser?.id || 'usr-admin',
-        userName: currentUser?.namaLengkap || 'Administrator',
-        role: 'ADMIN',
-        action: 'RESTORE',
-        entity: 'Database Sistem',
-        detail: 'Melakukan pemulihan (restore) seluruh data sekolah dari berkas JSON.',
-      };
-      setState({
-        ...newState,
-        activityLogs: [restoreLog, ...(newState.activityLogs || [])].slice(0, 200),
-      });
-      showToast('Seluruh data berhasil dipulihkan dari file backup.', 'success');
+    async (newState: SchoolDatabaseState) => {
+      try {
+        await queueRef.current?.flush();
+        const result = await api.importBackup(newState);
+        const replacedAccounts = (result.counts.users ?? 0) > 0;
+        await loadAllRef.current();
+        if (replacedAccounts) {
+          showToast('Data dipulihkan beserta akun dari backup. Silakan masuk kembali.', 'info');
+        } else {
+          setState((prev) => ({
+            ...prev,
+            activityLogs: [
+              {
+                id: `log_restore_${Date.now()}`,
+                timestamp: new Date().toISOString(),
+                userId: currentUser?.id || 'system',
+                userName: currentUser?.namaLengkap || 'Administrator',
+                role: 'ADMIN' as const,
+                action: 'RESTORE' as const,
+                entity: 'Database Sistem',
+                detail: 'Melakukan pemulihan (restore) seluruh data sekolah dari berkas JSON.',
+              },
+              ...prev.activityLogs,
+            ].slice(0, 200),
+          }));
+          showToast('Seluruh data berhasil dipulihkan dari file backup.', 'success');
+        }
+      } catch (e) {
+        showToast(e instanceof Error ? e.message : 'Gagal memulihkan backup.', 'error');
+      }
     },
     [currentUser, showToast]
   );
 
   const resetAllToSeed = useCallback(async () => {
-    await clearAllMediaFiles();
-    localStorageAdapter.clearState();
-    const fresh = createInitialSeedState();
-    setState(fresh);
-    setSelectedPeriodId(fresh.activePeriodId);
-    showToast('Seluruh data berhasil direset ke data awal bawaan.', 'info');
+    showToast(
+      'Reset ke data awal dilakukan di server: jalankan "FORCE=1 SEED_DEMO=1 npm run db:seed". Gunakan Restore Backup untuk memulihkan data.',
+      'warning'
+    );
   }, [showToast]);
 
   const value: SchoolContextValue = {
@@ -1530,6 +1645,11 @@ export const SchoolProvider: React.FC<{children: React.ReactNode}> = ({children}
     theme,
     toggleTheme,
     login,
+    changeOwnPassword,
+    bootStatus,
+    bootError,
+    retryBoot: loadAll,
+    syncing,
     logout,
     showToast,
     confirmDelete,

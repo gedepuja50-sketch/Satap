@@ -29,7 +29,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import {useSchool} from '../context/SchoolContext';
-import {localStorageAdapter} from '../services/storageAdapter';
+import {backupFormat} from '../services/storageAdapter';
 import {
   KATEGORI_ADMIN_GURU_DEFAULT,
   KelasLevel,
@@ -534,7 +534,7 @@ export const PanelAdminPage: React.FC = () => {
     setAccForm({
       id: `usr_${Date.now()}`,
       username: '',
-      password: 'guru123',
+      password: '',
       role: 'GURU',
       namaLengkap: '',
       active: true,
@@ -561,8 +561,12 @@ export const PanelAdminPage: React.FC = () => {
 
   const handleSaveAccount = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!accForm.username.trim() || !accForm.password.trim() || !accForm.namaLengkap.trim()) {
+    if (!accForm.username.trim() || !accForm.namaLengkap.trim() || (isNewAcc && !accForm.password.trim())) {
       showToast('Username, password, dan nama lengkap wajib diisi.', 'error');
+      return;
+    }
+    if (accForm.password && accForm.password.length < 8) {
+      showToast('Password minimal 8 karakter.', 'error');
       return;
     }
     const duplicate = state.accounts.some(
@@ -597,7 +601,7 @@ export const PanelAdminPage: React.FC = () => {
 
   // === TAB 5: BACKUP & RESTORE ===
   const handleDownloadJsonBackup = () => {
-    const json = localStorageAdapter.exportBackupJson(state);
+    const json = backupFormat.exportBackupJson(state);
     const blob = new Blob([json], {type: 'application/json'});
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -617,7 +621,7 @@ export const PanelAdminPage: React.FC = () => {
     const reader = new FileReader();
     reader.onload = () => {
       try {
-        const parsed = localStorageAdapter.parseBackupJson(String(reader.result || ''));
+        const parsed = backupFormat.parseBackupJson(String(reader.result || ''));
         confirmDelete(
           'Pulihkan Data dari Backup?',
           `Seluruh data saat ini akan diganti dengan data dari file "${file.name}". Lanjutkan?`,
@@ -1997,13 +2001,7 @@ export const PanelAdminPage: React.FC = () => {
                 setAccForm({
                   ...accForm,
                   role: nextRole,
-                  password: isNewAcc
-                    ? nextRole === 'STAF'
-                      ? 'staf123'
-                      : nextRole === 'GURU'
-                        ? 'guru123'
-                        : 'admin123'
-                    : accForm.password,
+                  password: accForm.password,
                   aksesSarpras: nextRole === 'STAF' ? true : accForm.aksesSarpras,
                 });
               }}

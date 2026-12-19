@@ -31,6 +31,13 @@ const emptyStaf = (): Staf => ({
   alamat: '',
 });
 
+// Password awal acak (min. 8 karakter); admin dapat meresetnya dari Panel Admin
+function generateInitialPassword(): string {
+  const a = new Uint8Array(9);
+  crypto.getRandomValues(a);
+  return btoa(String.fromCharCode(...a)).replace(/[+/=]/g, 'x');
+}
+
 export const StafPage: React.FC = () => {
   const {
     state,
@@ -176,11 +183,12 @@ export const StafPage: React.FC = () => {
               while (state.accounts.some((a) => a.username.toLowerCase() === candidate.toLowerCase())) {
                 candidate = `staf_${baseSlug}${idx++}`;
               }
+              const initialPassword = generateInitialPassword();
               saveAccount(
                 {
                   id: `usr-staf-${Date.now()}`,
                   username: candidate,
-                  password: 'staf123',
+                  password: initialPassword,
                   role: 'STAF',
                   namaLengkap: s.nama,
                   active: true,
@@ -190,6 +198,7 @@ export const StafPage: React.FC = () => {
                 },
                 true
               );
+              window.alert(`Akun login dibuat.\nUsername: ${candidate}\nPassword awal: ${initialPassword}\n\nCatat dan serahkan ke yang bersangkutan; password ini tidak ditampilkan lagi.`);
             };
 
             return (

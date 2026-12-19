@@ -21,7 +21,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import {useSchool} from '../context/SchoolContext';
-import {SCHOOL_BANNER_IMAGE} from '../data/seedData';
+import {SCHOOL_BANNER_IMAGE} from '../data/images';
 import {getMediaFile} from '../services/mediaDb';
 import {
   Announcement,

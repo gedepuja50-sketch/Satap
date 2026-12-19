@@ -15,7 +15,7 @@ export const PengaturanPage: React.FC = () => {
     resetLogoToDefault,
     updateSchoolProfile,
     updateGradeSettings,
-    saveAccount,
+    changeOwnPassword,
     showToast,
   } = useSchool();
 
@@ -71,22 +71,22 @@ export const PengaturanPage: React.FC = () => {
     updateGradeSettings(weights);
   };
 
-  const handleChangeOwnPassword = (e: React.FormEvent) => {
+  const handleChangeOwnPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentUser) return;
-    if (oldPassword !== currentUser.password) {
-      showToast('Kata sandi lama tidak sesuai.', 'error');
-      return;
-    }
-    if (newPassword.trim().length < 4) {
-      showToast('Kata sandi baru minimal 4 karakter.', 'error');
+    if (newPassword.length < 8) {
+      showToast('Kata sandi baru minimal 8 karakter.', 'error');
       return;
     }
     if (newPassword !== confirmPassword) {
       showToast('Konfirmasi kata sandi baru tidak cocok.', 'error');
       return;
     }
-    saveAccount({...currentUser, password: newPassword.trim()}, false);
+    const res = await changeOwnPassword(oldPassword, newPassword);
+    if (!res.ok) {
+      showToast(res.message || 'Gagal mengubah kata sandi.', 'error');
+      return;
+    }
     setOldPassword('');
     setNewPassword('');
     setConfirmPassword('');

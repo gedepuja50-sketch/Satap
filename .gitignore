@@ -6,3 +6,6 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Data lokal SQLite & upload
+data/

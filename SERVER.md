@@ -1,15 +1,26 @@
-# Backend Satap (Express + SQLite)
+# Backend Satap (Express + MySQL)
 
-Database: file `data/satap.db` (modul bawaan `node:sqlite`, butuh Node ≥ 22.5). Upload: `data/uploads/`. Folder `data/` di-gitignore.
+Database: **MySQL** (mysql2). Konfigurasi di file `.env` (salin dari `.env.example`, file ini tidak masuk Git).
+Berkas unggahan (foto/PDF/video) disimpan di folder `data/uploads/`; metadatanya ada di tabel `files`.
 
-## Menjalankan (lokal)
+## Menjalankan (lokal, MySQL DBngin di port 9898)
 ```bash
+cp .env.example .env            # lalu isi DB_USER / DB_PASSWORD (DB_PORT=9898 untuk DBngin)
 npm install --legacy-peer-deps
-SEED_DEMO=1 npm run db:seed     # data contoh + password demo (admin/admin123). Tanpa SEED_DEMO: password admin diacak & dicetak sekali
-npm run server                  # API di :3001
-npm run dev                     # frontend di :3000 (proxy /api -> :3001)
+npm run setup                   # membuat database `satap` + tabel + data demo bila masih kosong (tidak menimpa)
+npm run dev:all                 # API :3001 + frontend :3000
 ```
-Produksi: `npm run build && ADMIN_PASSWORD=... npm run start` (satu proses melayani `dist/` + `/api`; taruh di belakang Nginx/Caddy HTTPS).
+Login demo: `admin` / `admin123`. Penjelajah database (admin, read-only): `http://localhost:3000/admin/db`.
+
+Tabel juga bisa dilihat langsung di TablePlus/phpMyAdmin pada database `satap`.
+
+### Pindah dari SQLite lama
+Jika sebelumnya sudah ada `data/satap.db` (versi SQLite): `npm run db:from-sqlite` memindahkan semua data & akun ke MySQL.
+
+### Produksi
+`npm run build && NODE_ENV=production npm run start` (satu proses melayani `dist/` + `/api`; taruh di belakang Nginx/Caddy HTTPS).
+Isi `.env` dengan kredensial MySQL hosting. Seed tanpa demo: `ADMIN_PASSWORD=... npm run db:seed` (tanpa `SEED_DEMO=1`).
+Catatan: `max_allowed_packet` MySQL sebaiknya >= 64M (backup/restore berisi foto base64 bisa besar).
 
 ## API ringkas
 - `POST /api/auth/login | logout`, `GET /api/auth/me`, `POST /api/auth/change-password`

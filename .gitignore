@@ -7,5 +7,5 @@ coverage/
 .env*
 !.env.example
 
-# Data lokal SQLite & upload
+# Berkas unggahan & data lokal
 data/

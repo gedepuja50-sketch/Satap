@@ -2,7 +2,7 @@
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import type {NextFunction, Request, Response} from 'express';
-import {db} from './db.ts';
+import {db, type Q} from './db.ts';
 
 export const COOKIE = 'satap_sid';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 12; // 12 jam
@@ -45,8 +45,9 @@ export function rowToUser(r: any): AuthUser {
 
 export const hashPassword = (p: string) => bcrypt.hashSync(p, 10);
 
-export function verifyLogin(username: string, password: string): AuthUser | null {
-  const row = db.prepare('SELECT * FROM users WHERE username = ?').get(username) as any;
+export async function verifyLogin(username: string, password: string): Promise<AuthUser | null> {
+  const [rows] = await db.query('SELECT * FROM users WHERE username = ?', [username]);
+  const row = (rows as any[])[0];
   // Bandingkan hash walau user tidak ada, agar waktu respons tidak membocorkan username
   const hash = row?.password_hash ?? '$2a$10$invalidinvalidinvalidinvalidinvalidinvalidinvalidinvali';
   const ok = bcrypt.compareSync(password, hash);
@@ -54,25 +55,25 @@ export function verifyLogin(username: string, password: string): AuthUser | null
   return rowToUser(row);
 }
 
-export function createSession(res: Response, userId: string): void {
+export async function createSession(res: Response, userId: string): Promise<void> {
   const token = crypto.randomBytes(32).toString('base64url');
-  db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
-  db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)').run(
+  await db.query('DELETE FROM sessions WHERE expires_at < ?', [Date.now()]);
+  await db.query('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)', [
     sha(token),
     userId,
-    Date.now() + SESSION_TTL_MS
-  );
+    Date.now() + SESSION_TTL_MS,
+  ]);
   res.cookie(COOKIE, token, {httpOnly: true, sameSite: 'lax', secure: isProd, maxAge: SESSION_TTL_MS, path: '/'});
 }
 
-export function destroySession(req: Request, res: Response): void {
+export async function destroySession(req: Request, res: Response): Promise<void> {
   const token = readCookie(req, COOKIE);
-  if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha(token));
+  if (token) await db.query('DELETE FROM sessions WHERE token_hash = ?', [sha(token)]);
   res.clearCookie(COOKIE, {path: '/'});
 }
 
-export function destroyUserSessions(userId: string): void {
-  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+export async function destroyUserSessions(userId: string, q: Q = db): Promise<void> {
+  await q.query('DELETE FROM sessions WHERE user_id = ?', [userId]);
 }
 
 function readCookie(req: Request, name: string): string | undefined {
@@ -88,16 +89,21 @@ function readCookie(req: Request, name: string): string | undefined {
 // Pasang req.user bila sesi valid
 export function loadUser(req: Request, _res: Response, next: NextFunction): void {
   const token = readCookie(req, COOKIE);
-  if (token) {
-    const row = db
-      .prepare(
-        `SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
-         WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1`
-      )
-      .get(sha(token), Date.now()) as any;
-    if (row) req.user = rowToUser(row);
+  if (!token) {
+    next();
+    return;
   }
-  next();
+  db.query(
+    `SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
+     WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1`,
+    [sha(token), Date.now()]
+  )
+    .then(([rows]) => {
+      const row = (rows as any[])[0];
+      if (row) req.user = rowToUser(row);
+      next();
+    })
+    .catch(next);
 }
 
 export function requireAuth(req: Request, res: Response, next: NextFunction): void {

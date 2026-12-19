@@ -1,14 +1,10 @@
 // Penjelajah database berbasis web (khusus ADMIN, READ-ONLY). Buka: /admin/db
-import {DatabaseSync} from 'node:sqlite';
-import path from 'node:path';
 import {Router, type Request, type Response} from 'express';
-import {DATA_DIR} from './db.ts';
+import {db, DB_CONFIG} from './db.ts';
 import {requireAdmin, requireAuth} from './auth.ts';
 
-// Koneksi terpisah yang hanya bisa membaca: penulisan ditolak oleh SQLite itu sendiri
-const ro = new DatabaseSync(path.join(DATA_DIR, 'satap.db'), {readOnly: true});
 const HIDDEN_COLUMNS = new Set(['password_hash', 'token_hash']);
-const BLOCKED_IN_QUERY = /password_hash|token_hash|\bsessions\b/i;
+const BLOCKED_IN_QUERY = /password_hash|token_hash|\bsessions\b|\binto\s+(outfile|dumpfile|@)|\bsleep\s*\(|\bbenchmark\s*\(|\bload_file\s*\(|information_schema|mysql\./i;
 const MAX_ROWS = 500;
 
 function maskRows(rows: Record<string, unknown>[]): Record<string, unknown>[] {
@@ -19,52 +15,70 @@ function maskRows(rows: Record<string, unknown>[]): Record<string, unknown>[] {
   });
 }
 
-function tableNames(): string[] {
-  return (ro.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as any[]).map(
-    (r) => r.name
-  );
+async function tableNames(): Promise<string[]> {
+  const [rows] = await db.query('SELECT table_name AS name FROM information_schema.tables WHERE table_schema = ? ORDER BY table_name', [
+    DB_CONFIG.database,
+  ]);
+  return (rows as any[]).map((r) => r.name ?? r.TABLE_NAME);
+}
+
+// Jalankan satu query di dalam transaksi READ ONLY: MySQL menolak perubahan data apa pun
+async function readOnly<T>(sql: string, params: unknown[] = []): Promise<T[]> {
+  const conn = await db.getConnection();
+  try {
+    await conn.query('SET SESSION max_execution_time = 5000');
+    await conn.query('START TRANSACTION READ ONLY');
+    const [rows] = await conn.query(sql, params);
+    return rows as T[];
+  } finally {
+    await conn.query('ROLLBACK').catch(() => {});
+    conn.release();
+  }
 }
 
 export const dbViewer = Router();
+const wrapA = (fn: (req: Request, res: Response) => Promise<void>) => (req: Request, res: Response, next: (e?: unknown) => void) =>
+  fn(req, res).catch(next);
 
-dbViewer.get('/api/admin/db/tables', requireAuth, requireAdmin, (_req, res) => {
-  const out = tableNames().map((name) => ({
-    name,
-    rows: Number((ro.prepare(`SELECT COUNT(*) AS c FROM "${name}"`).get() as any).c),
-  }));
+dbViewer.get('/api/admin/db/tables', requireAuth, requireAdmin, wrapA(async (_req, res) => {
+  const out = [];
+  for (const name of await tableNames()) {
+    const [r] = await readOnly<{c: number}>(`SELECT COUNT(*) AS c FROM \`${name}\``);
+    out.push({name, rows: Number(r.c)});
+  }
   res.json(out);
-});
+}));
 
-dbViewer.get('/api/admin/db/table/:name', requireAuth, requireAdmin, (req: Request, res: Response) => {
+dbViewer.get('/api/admin/db/table/:name', requireAuth, requireAdmin, wrapA(async (req, res) => {
   const name = req.params.name;
-  if (!tableNames().includes(name)) {
+  if (!(await tableNames()).includes(name)) {
     res.status(404).json({error: 'Tabel tidak ditemukan.'});
     return;
   }
   const limit = Math.min(Number(req.query.limit) || 50, MAX_ROWS);
   const offset = Math.max(Number(req.query.offset) || 0, 0);
-  const rows = ro.prepare(`SELECT * FROM "${name}" ORDER BY rowid LIMIT ? OFFSET ?`).all(limit, offset) as Record<string, unknown>[];
-  const total = Number((ro.prepare(`SELECT COUNT(*) AS c FROM "${name}"`).get() as any).c);
-  res.json({total, limit, offset, rows: maskRows(rows)});
-});
+  const rows = await readOnly<Record<string, unknown>>(`SELECT * FROM \`${name}\` LIMIT ? OFFSET ?`, [limit, offset]);
+  const [t] = await readOnly<{c: number}>(`SELECT COUNT(*) AS c FROM \`${name}\``);
+  res.json({total: Number(t.c), limit, offset, rows: maskRows(rows)});
+}));
 
-dbViewer.post('/api/admin/db/query', requireAuth, requireAdmin, (req: Request, res: Response) => {
+dbViewer.post('/api/admin/db/query', requireAuth, requireAdmin, wrapA(async (req, res) => {
   const sql = String(req.body?.sql ?? '').trim().replace(/;+\s*$/, '');
   if (!/^(select|with)\b/i.test(sql) || sql.includes(';')) {
     res.status(400).json({error: 'Hanya satu perintah SELECT yang diizinkan.'});
     return;
   }
   if (BLOCKED_IN_QUERY.test(sql)) {
-    res.status(400).json({error: 'Tabel/kolom sesi dan hash password tidak dapat dikueri.'});
+    res.status(400).json({error: 'Query memuat tabel/kolom/fungsi yang tidak diizinkan (hash password, sesi, information_schema, dll).'});
     return;
   }
   try {
-    const rows = ro.prepare(sql).all() as Record<string, unknown>[];
+    const rows = await readOnly<Record<string, unknown>>(sql);
     res.json({total: rows.length, truncated: rows.length > MAX_ROWS, rows: maskRows(rows.slice(0, MAX_ROWS))});
   } catch (e) {
     res.status(400).json({error: e instanceof Error ? e.message : 'Query gagal.'});
   }
-});
+}));
 
 const PAGE = `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Database Satap (read-only)</title>
@@ -78,9 +92,9 @@ table{border-collapse:collapse;font-size:12px} th,td{border:1px solid #e2e8f0;pa
 th{background:#f1f5f9;position:sticky;top:0} textarea{width:100%;height:70px;font:12px ui-monospace,monospace}
 button.a{background:#0f766e;color:#fff;border:0;border-radius:6px;padding:6px 12px;cursor:pointer;margin:6px 6px 6px 0} .err{color:#b91c1c} .muted{color:#64748b}
 </style></head><body>
-<aside><h1>Database Satap <span class="muted">(read-only)</span></h1><div id="tables">Memuat...</div></aside>
+<aside><h1>Database Satap <span class="muted">(read-only, MySQL)</span></h1><div id="tables">Memuat...</div></aside>
 <main>
-<textarea id="sql" placeholder="SELECT json_extract(data,'$.nama') AS nama FROM siswas LIMIT 20"></textarea>
+<textarea id="sql" placeholder="SELECT JSON_UNQUOTE(JSON_EXTRACT(data,'$.nama')) AS nama FROM siswas LIMIT 20"></textarea>
 <div><button class="a" id="run">Jalankan SELECT</button><span id="info" class="muted"></span></div>
 <div id="out"></div></main>
 <script>

@@ -1,17 +1,51 @@
-// Koneksi & skema SQLite (memakai modul bawaan Node: node:sqlite, tanpa kompilasi native)
-import {DatabaseSync} from 'node:sqlite';
+// Koneksi & skema MySQL (mysql2). Konfigurasi dibaca dari file .env (lihat .env.example).
+import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
+import mysql, {type Pool, type PoolConnection} from 'mysql2/promise';
 
+// Folder berkas unggahan (foto/PDF/video). Metadata file ada di tabel `files`.
 export const DATA_DIR = path.resolve(process.env.DATA_DIR || 'data');
 export const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 fs.mkdirSync(UPLOAD_DIR, {recursive: true});
 
-export const db = new DatabaseSync(path.join(DATA_DIR, 'satap.db'));
-db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+export const DB_CONFIG = {
+  host: process.env.DB_HOST || '127.0.0.1',
+  port: Number(process.env.DB_PORT || 3306),
+  user: process.env.DB_USER || 'root',
+  password: process.env.DB_PASSWORD ?? '',
+  database: process.env.DB_NAME || 'satap',
+};
 
-// Koleksi data sekolah. Setiap koleksi = 1 tabel: kolom kunci (id, period_id) + isi JSON.
-// period_id diisi otomatis bila entitas punya field periodId, sehingga bisa difilter per periode.
+// Pool koneksi. Semua nilai dikirim sebagai parameter (?), bukan digabung ke string SQL.
+export const db: Pool = mysql.createPool({
+  ...DB_CONFIG,
+  waitForConnections: true,
+  connectionLimit: 10,
+  charset: 'utf8mb4',
+  timezone: 'Z',
+  dateStrings: true,
+});
+
+// Executor: pool biasa, atau koneksi tunggal di dalam transaksi
+export type Q = Pool | PoolConnection;
+
+export async function transaction<T>(fn: (q: PoolConnection) => Promise<T>): Promise<T> {
+  const conn = await db.getConnection();
+  try {
+    await conn.beginTransaction();
+    const out = await fn(conn);
+    await conn.commit();
+    return out;
+  } catch (e) {
+    await conn.rollback();
+    throw e;
+  } finally {
+    conn.release();
+  }
+}
+
+// Koleksi data sekolah. Setiap koleksi = 1 tabel: kolom kunci (id, period_id) + isi JSON (teks).
 export const COLLECTIONS = {
   periods: 'periods',
   gurus: 'gurus',
@@ -31,7 +65,7 @@ export const COLLECTIONS = {
 } as const;
 export type CollectionName = keyof typeof COLLECTIONS;
 
-// Pengaturan tunggal (singleton) disimpan sebagai key -> JSON
+// Pengaturan tunggal (singleton): key -> JSON
 export const SETTING_KEYS = [
   'schoolProfile',
   'loginConfig',
@@ -45,53 +79,76 @@ export const SETTING_KEYS = [
 ] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 
-export function migrate(): void {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS users (
-      id TEXT PRIMARY KEY,
-      username TEXT NOT NULL UNIQUE COLLATE NOCASE,
-      password_hash TEXT NOT NULL,
-      role TEXT NOT NULL CHECK (role IN ('ADMIN','GURU','STAF')),
-      nama_lengkap TEXT NOT NULL,
-      active INTEGER NOT NULL DEFAULT 1,
-      guru_id TEXT,
-      staf_id TEXT,
-      akses_sarpras INTEGER NOT NULL DEFAULT 0,
-      akses_keuangan INTEGER NOT NULL DEFAULT 0,
-      tugas_tambahan TEXT
-    );
-    CREATE TABLE IF NOT EXISTS sessions (
-      token_hash TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      expires_at INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS settings (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS files (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      mime_type TEXT NOT NULL,
-      size INTEGER NOT NULL,
-      path TEXT NOT NULL,
-      uploaded_by TEXT,
-      created_at TEXT NOT NULL
-    );
-  `);
-  for (const table of Object.values(COLLECTIONS)) {
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS ${table} (
-        id TEXT PRIMARY KEY,
-        period_id TEXT,
-        data TEXT NOT NULL,
-        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-      );
-      CREATE INDEX IF NOT EXISTS idx_${table}_period ON ${table}(period_id);
-    `);
+const TABLE_OPTS = 'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci';
+const ID = 'VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin';
+
+// Buat database bila belum ada (butuh hak CREATE); bila tidak punya hak, database harus sudah dibuat manual.
+async function ensureDatabase(): Promise<void> {
+  const {database, ...rest} = DB_CONFIG;
+  let conn: mysql.Connection | null = null;
+  try {
+    conn = await mysql.createConnection(rest);
+    await conn.query(`CREATE DATABASE IF NOT EXISTS \`${database.replace(/`/g, '')}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci`);
+  } catch (e: any) {
+    if (e?.code === 'ECONNREFUSED' || e?.code === 'ER_ACCESS_DENIED_ERROR') throw e;
+    // Tidak punya hak CREATE DATABASE: lanjut, mungkin database sudah ada
+  } finally {
+    await conn?.end().catch(() => {});
   }
-  db.exec(`
-    CREATE INDEX IF NOT EXISTS idx_nilai_siswa ON nilai_records(json_extract(data,'$.siswaId'));
-    CREATE INDEX IF NOT EXISTS idx_sessions_exp ON sessions(expires_at);
-  `);
+}
+
+export async function migrate(): Promise<void> {
+  await ensureDatabase();
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS users (
+      id ${ID} NOT NULL PRIMARY KEY,
+      username VARCHAR(100) NOT NULL,
+      password_hash VARCHAR(100) NOT NULL,
+      role ENUM('ADMIN','GURU','STAF') NOT NULL,
+      nama_lengkap VARCHAR(255) NOT NULL,
+      active TINYINT(1) NOT NULL DEFAULT 1,
+      guru_id VARCHAR(100) NULL,
+      staf_id VARCHAR(100) NULL,
+      akses_sarpras TINYINT(1) NOT NULL DEFAULT 0,
+      akses_keuangan TINYINT(1) NOT NULL DEFAULT 0,
+      tugas_tambahan TEXT NULL,
+      seq BIGINT NOT NULL AUTO_INCREMENT,
+      UNIQUE KEY uq_users_username (username),
+      UNIQUE KEY uq_users_seq (seq)
+    ) ${TABLE_OPTS}`);
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS sessions (
+      token_hash CHAR(64) NOT NULL PRIMARY KEY,
+      user_id ${ID} NOT NULL,
+      expires_at BIGINT NOT NULL,
+      KEY idx_sessions_exp (expires_at),
+      CONSTRAINT fk_sessions_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    ) ${TABLE_OPTS}`);
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS settings (
+      k VARCHAR(64) NOT NULL PRIMARY KEY,
+      v LONGTEXT NOT NULL
+    ) ${TABLE_OPTS}`);
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS files (
+      id ${ID} NOT NULL PRIMARY KEY,
+      name VARCHAR(255) NOT NULL,
+      mime_type VARCHAR(150) NOT NULL,
+      size BIGINT NOT NULL,
+      path VARCHAR(255) NOT NULL,
+      uploaded_by VARCHAR(100) NULL,
+      created_at VARCHAR(40) NOT NULL
+    ) ${TABLE_OPTS}`);
+  for (const table of Object.values(COLLECTIONS)) {
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS \`${table}\` (
+        id ${ID} NOT NULL PRIMARY KEY,
+        period_id VARCHAR(100) NULL,
+        data LONGTEXT NOT NULL,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        seq BIGINT NOT NULL AUTO_INCREMENT,
+        UNIQUE KEY uq_${table}_seq (seq),
+        KEY idx_${table}_period (period_id)
+      ) ${TABLE_OPTS}`);
+  }
 }

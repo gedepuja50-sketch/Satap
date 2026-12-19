@@ -30,7 +30,6 @@ jobs:
       DB_USER: root
       DB_PASSWORD: ci
       DB_NAME: satap_ci
-      DATA_DIR: ${{ runner.temp }}/satap-data
     steps:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
@@ -46,6 +45,7 @@ jobs:
         run: find api -name '*.php' -print0 | xargs -0 -n1 php -l
       - name: Seed data demo & jalankan server
         run: |
+          export DATA_DIR="$RUNNER_TEMP/satap-data"
           npm run build:seed
           SEED_DEMO=1 php api/cli.php seed
           php -d post_max_size=64M -d upload_max_filesize=64M -S 127.0.0.1:3001 api/index.php > "$RUNNER_TEMP/php.log" 2>&1 &

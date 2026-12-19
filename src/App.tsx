@@ -61,7 +61,7 @@ function getAllowedMenus(user: UserAccount): MenuKey[] {
 }
 
 const AppRouter: React.FC = () => {
-  const {currentUser} = useSchool();
+  const {currentUser, bootStatus, bootError, retryBoot} = useSchool();
   const [activeMenu, setActiveMenu] = useState<MenuKey>('beranda');
   const lastUserIdRef = useRef<string | null>(null);
 
@@ -89,6 +89,30 @@ const AppRouter: React.FC = () => {
       setActiveMenu(currentUser.role !== 'ADMIN' && currentUser.aksesSarpras ? 'sarana-prasarana' : 'beranda');
     }
   }, [currentUser, activeMenu]);
+
+  if (bootStatus === 'loading') {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-sm text-slate-500">
+        Memuat data...
+      </div>
+    );
+  }
+
+  if (bootStatus === 'error') {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-3 bg-slate-50 dark:bg-slate-950 p-6 text-center">
+        <p className="text-base font-semibold text-slate-900 dark:text-slate-100">Tidak dapat terhubung ke server</p>
+        <p className="text-sm text-slate-500 max-w-md">{bootError}</p>
+        <button
+          type="button"
+          onClick={retryBoot}
+          className="px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold cursor-pointer"
+        >
+          Coba Lagi
+        </button>
+      </div>
+    );
+  }
 
   if (!currentUser) {
     return <LoginPage />;

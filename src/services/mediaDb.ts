@@ -1,13 +1,9 @@
-// Layanan IndexedDB untuk menyimpan file dokumen, foto, dan video ukuran besar secara lokal
+// Layanan file: unggah/unduh dokumen, foto, dan video ke server, plus utilitas gambar/PDF di sisi klien
 
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
-
-const DB_NAME = 'smpn_besakih_media_v1';
-const DB_VERSION = 1;
-const STORE_NAME = 'media_files';
 
 export interface StoredMediaFile {
   id: string;
@@ -18,90 +14,59 @@ export interface StoredMediaFile {
   createdAt: string;
 }
 
-function openMediaDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') {
-      reject(new Error('IndexedDB tidak tersedia di browser ini.'));
-      return;
-    }
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, {keyPath: 'id'});
-      }
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error('Gagal membuka IndexedDB.'));
-  });
-}
-
-export async function saveMediaFile(file: File | Blob, customName?: string, customId?: string): Promise<StoredMediaFile> {
-  const db = await openMediaDb();
-  const id = customId || `media_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+// File disimpan di server (folder uploads + metadata SQL). Nama fungsi dipertahankan agar halaman tidak berubah.
+export async function saveMediaFile(file: File | Blob, customName?: string, _customId?: string): Promise<StoredMediaFile> {
   const name = customName || (file instanceof File ? file.name : 'lampiran');
-  const record: StoredMediaFile = {
-    id,
-    name,
-    mimeType: file.type || 'application/octet-stream',
-    size: file.size,
-    blob: file,
-    createdAt: new Date().toISOString(),
-  };
-
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const store = tx.objectStore(STORE_NAME);
-    const req = store.put(record);
-    req.onsuccess = () => resolve(record);
-    req.onerror = () => reject(req.error || new Error('Gagal menyimpan file ke IndexedDB.'));
-  });
+  const mimeType = file.type || 'application/octet-stream';
+  let res: Response;
+  try {
+    res = await fetch('/api/files', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'X-Requested-With': 'satap',
+        'Content-Type': mimeType,
+        'X-File-Name': encodeURIComponent(name),
+      },
+      body: file,
+    });
+  } catch {
+    throw new Error('Tidak dapat terhubung ke server untuk mengunggah file.');
+  }
+  if (!res.ok) {
+    const msg = await res.json().then((j) => j.error).catch(() => '');
+    throw new Error(msg || `Gagal mengunggah file (${res.status}).`);
+  }
+  const meta = (await res.json()) as {id: string; name: string; mimeType: string; size: number};
+  return {...meta, blob: file, createdAt: new Date().toISOString()};
 }
 
 export async function getMediaFile(id: string): Promise<StoredMediaFile | null> {
   if (!id) return null;
-  const db = await openMediaDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readonly');
-    const store = tx.objectStore(STORE_NAME);
-    const req = store.get(id);
-    req.onsuccess = () => resolve((req.result as StoredMediaFile) || null);
-    req.onerror = () => reject(req.error || new Error('Gagal membaca file dari IndexedDB.'));
-  });
+  const res = await fetch(`/api/files/${encodeURIComponent(id)}`, {credentials: 'same-origin'});
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Gagal memuat file (${res.status}).`);
+  const blob = await res.blob();
+  const disp = res.headers.get('Content-Disposition') || '';
+  const m = /filename\*=UTF-8''([^;]+)/i.exec(disp);
+  return {
+    id,
+    name: m ? decodeURIComponent(m[1]) : 'lampiran',
+    mimeType: res.headers.get('Content-Type') || blob.type || 'application/octet-stream',
+    size: blob.size,
+    blob,
+    createdAt: new Date().toISOString(),
+  };
 }
 
 export async function deleteMediaFile(id: string): Promise<void> {
   if (!id) return;
-  const db = await openMediaDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const store = tx.objectStore(STORE_NAME);
-    const req = store.delete(id);
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error || new Error('Gagal menghapus file dari IndexedDB.'));
+  const res = await fetch(`/api/files/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    credentials: 'same-origin',
+    headers: {'X-Requested-With': 'satap'},
   });
-}
-
-export async function getAllMediaFiles(): Promise<StoredMediaFile[]> {
-  const db = await openMediaDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readonly');
-    const store = tx.objectStore(STORE_NAME);
-    const req = store.getAll();
-    req.onsuccess = () => resolve((req.result as StoredMediaFile[]) || []);
-    req.onerror = () => reject(req.error || new Error('Gagal membaca daftar file media.'));
-  });
-}
-
-export async function clearAllMediaFiles(): Promise<void> {
-  const db = await openMediaDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const store = tx.objectStore(STORE_NAME);
-    const req = store.clear();
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error || new Error('Gagal membersihkan IndexedDB.'));
-  });
+  if (!res.ok && res.status !== 404) throw new Error(`Gagal menghapus file (${res.status}).`);
 }
 
 // Konversi File/Blob ke DataURL kecil (mis. foto profil atau logo)

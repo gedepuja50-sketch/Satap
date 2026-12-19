@@ -1265,8 +1265,8 @@ export function createInitialSeedState(): SchoolDatabaseState {
       formTitle: 'Masuk ke Sistem',
       formSubtitle: 'Gunakan akun Admin, Guru, atau Staf yang terdaftar',
       footerNote:
-        'Seluruh data tersimpan otomatis di browser Anda (localStorage & IndexedDB) agar tetap aman saat halaman dimuat ulang.',
-      showDemoCredentials: true,
+        'Seluruh data tersimpan di server sekolah. Hubungi Administrator bila lupa kata sandi.',
+      showDemoCredentials: false,
       notes: [
         {
           id: 'lnote-1',

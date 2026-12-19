@@ -10,3 +10,6 @@ coverage/
 # Berkas unggahan & data lokal
 data/
 release/
+
+# PHP: seed dihasilkan dari src/data/seedData.ts (npm run build:seed)
+api/seed.json

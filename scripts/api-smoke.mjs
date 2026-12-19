@@ -185,6 +185,19 @@ await t('akun: buat, duplikat (case-insensitive) = 409, ubah, hapus', async () =
   assert.equal((await adminC.req('DELETE', `/api/users/${c.json.id}`)).status, 200);
   assert.equal((await adminC.req('DELETE', `/api/users/${(await adminC.req('GET', '/api/auth/me')).json.user.id}`)).status, 400);
 });
+await t('akun via batch (cara frontend): buat, ganti username tanpa password, duplikat ditolak', async () => {
+  const id = 'usr-uji-batch';
+  const mk = {id, username: 'batch.satu', password: 'rahasia-123', role: 'GURU', namaLengkap: 'Batch', active: true, guruId: 'guru-1'};
+  assert.equal((await adminC.req('POST', '/api/batch', {ops: [{op: 'userPut', user: mk}]})).status, 200);
+  assert.equal((await new Client().login({username: 'batch.satu'}, 'rahasia-123')).status, 200);
+  const renamed = {...mk, username: 'batch.dua', password: ''};
+  assert.equal((await adminC.req('POST', '/api/batch', {ops: [{op: 'userPut', user: renamed}]})).status, 200);
+  assert.equal((await new Client().login({username: 'batch.dua'}, 'rahasia-123')).status, 200, 'password lama tetap berlaku');
+  assert.equal((await new Client().login({username: 'batch.satu'}, 'rahasia-123')).status, 401);
+  const dup = await adminC.req('POST', '/api/batch', {ops: [{op: 'userPut', user: {...renamed, username: admin.username}}]});
+  assert.equal(dup.status, 409);
+  assert.equal((await adminC.req('POST', '/api/batch', {ops: [{op: 'userDel', id}]})).status, 200);
+});
 await t('ganti password sendiri', async () => {
   const mk = await adminC.req('POST', '/api/users', {username: 'ganti.pw', password: 'awal-12345', role: 'STAF', namaLengkap: 'G'});
   const c = new Client();

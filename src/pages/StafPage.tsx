@@ -1,6 +1,7 @@
 // Halaman 4: Daftar Staf / Tenaga Kependidikan
 
 import React, {useState} from 'react';
+import {AccountLoginModal} from '../components/AccountLoginModal';
 import {
   Building2,
   Edit3,
@@ -31,13 +32,6 @@ const emptyStaf = (): Staf => ({
   alamat: '',
 });
 
-// Password awal acak (min. 8 karakter); admin dapat meresetnya dari Panel Admin
-function generateInitialPassword(): string {
-  const a = new Uint8Array(9);
-  crypto.getRandomValues(a);
-  return btoa(String.fromCharCode(...a)).replace(/[+/=]/g, 'x');
-}
-
 export const StafPage: React.FC = () => {
   const {
     state,
@@ -57,6 +51,7 @@ export const StafPage: React.FC = () => {
   const [modalOpen, setModalOpen] = useState(false);
   const [isNew, setIsNew] = useState(false);
   const [form, setForm] = useState<Staf>(emptyStaf());
+  const [accTarget, setAccTarget] = useState<Staf | null>(null);
 
   const displayedStafs = isAdmin ? state.stafs : currentStaf ? [currentStaf] : [];
 
@@ -172,35 +167,6 @@ export const StafPage: React.FC = () => {
                 (a.stafId === s.id || a.namaLengkap.toLowerCase() === s.nama.toLowerCase())
             );
             const canEditCard = isAdmin || (isStaf && currentStaf?.id === s.id);
-            const handleCreateStafLogin = () => {
-              const baseSlug =
-                s.nama
-                  .toLowerCase()
-                  .replace(/[^a-z0-9]/g, '')
-                  .slice(0, 8) || 'staf';
-              let candidate = `staf_${baseSlug}`;
-              let idx = 1;
-              while (state.accounts.some((a) => a.username.toLowerCase() === candidate.toLowerCase())) {
-                candidate = `staf_${baseSlug}${idx++}`;
-              }
-              const initialPassword = generateInitialPassword();
-              saveAccount(
-                {
-                  id: `usr-staf-${Date.now()}`,
-                  username: candidate,
-                  password: initialPassword,
-                  role: 'STAF',
-                  namaLengkap: s.nama,
-                  active: true,
-                  stafId: s.id,
-                  aksesSarpras: true,
-                  tugasTambahan: 'Input Data Sarana & Prasarana Sekolah',
-                },
-                true
-              );
-              window.alert(`Akun login dibuat.\nUsername: ${candidate}\nPassword awal: ${initialPassword}\n\nCatat dan serahkan ke yang bersangkutan; password ini tidak ditampilkan lagi.`);
-            };
-
             return (
               <div
                 key={s.id}
@@ -269,6 +235,13 @@ export const StafPage: React.FC = () => {
                             <div className="ml-auto flex flex-wrap gap-1.5">
                               <button
                                 type="button"
+                                onClick={() => setAccTarget(s)}
+                                className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-slate-500 text-[11px] font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
+                              >
+                                Ubah Username/Password
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => toggleSarprasAccess(linkedAccount.id)}
                                 className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-teal-600 text-[11px] font-semibold text-teal-700 dark:text-teal-400 cursor-pointer"
                               >
@@ -290,7 +263,7 @@ export const StafPage: React.FC = () => {
                           {isAdmin && (
                             <button
                               type="button"
-                              onClick={handleCreateStafLogin}
+                              onClick={() => setAccTarget(s)}
                               className="ml-auto px-2.5 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold cursor-pointer"
                             >
                               + Buat Akun Login &amp; Tugas Sarpras
@@ -446,6 +419,24 @@ export const StafPage: React.FC = () => {
           </div>
         </form>
       </Modal>
+
+      {/* Akun login staf (Admin): isi/ubah username & password */}
+      <AccountLoginModal
+        open={Boolean(accTarget)}
+        onClose={() => setAccTarget(null)}
+        role="STAF"
+        entity={accTarget ? {id: accTarget.id, nama: accTarget.nama} : null}
+        existing={
+          accTarget
+            ? state.accounts.find(
+                (a) => a.role === 'STAF' && (a.stafId === accTarget.id || a.namaLengkap.toLowerCase() === accTarget.nama.toLowerCase())
+              )
+            : undefined
+        }
+        accounts={state.accounts}
+        onSave={saveAccount}
+        onError={(m) => showToast(m, 'error')}
+      />
     </div>
   );
 };

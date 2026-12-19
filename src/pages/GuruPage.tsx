@@ -22,6 +22,7 @@ import {Guru, GuruCustomField, KelasLevel} from '../types/school';
 import {exportAllGurusPdf, exportSingleGuruPdf} from '../utils/exportUtils';
 import {formatTanggalId} from '../utils/gradeUtils';
 import {Avatar, EmptyState, Modal} from '../components/ui/AvatarAndModal';
+import {AccountLoginModal} from '../components/AccountLoginModal';
 
 const emptyGuru = (periodId: string): Guru => ({
   id: `guru_${Date.now()}`,
@@ -77,9 +78,8 @@ export const GuruPage: React.FC = () => {
   const [downloadingAll, setDownloadingAll] = useState(false);
   const [downloadingGuruId, setDownloadingGuruId] = useState<string | null>(null);
 
-  // Reset password modal (khusus Admin)
-  const [resetTarget, setResetTarget] = useState<Guru | null>(null);
-  const [newPassword, setNewPassword] = useState('guru123');
+  // Akun login guru: username & password (khusus Admin)
+  const [accTarget, setAccTarget] = useState<Guru | null>(null);
 
   const handleDownloadSingleGuru = async (g: Guru) => {
     if (!isAdmin) return;
@@ -228,26 +228,6 @@ export const GuruPage: React.FC = () => {
     if (detailGuru?.id === cleanForm.id) {
       setDetailGuru(cleanForm);
     }
-  };
-
-  const handleResetPassword = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!resetTarget) return;
-    const acc = state.accounts.find(
-      (a) => a.guruId === resetTarget.id || a.id === resetTarget.userId
-    );
-    if (!acc) {
-      showToast('Akun login untuk guru ini belum dibuat. Buat akun di Panel Admin.', 'warning');
-      setResetTarget(null);
-      return;
-    }
-    if (newPassword.trim().length < 8) {
-      showToast('Password baru minimal 8 karakter.', 'error');
-      return;
-    }
-    saveAccount({...acc, password: newPassword.trim()}, false);
-    setResetTarget(null);
-    showToast(`Password akun ${acc.username} berhasil direset.`, 'success');
   };
 
   return (
@@ -416,13 +396,10 @@ export const GuruPage: React.FC = () => {
                       <>
                         <button
                           type="button"
-                          onClick={() => {
-                            setResetTarget(g);
-                            setNewPassword('guru123');
-                          }}
+                          onClick={() => setAccTarget(g)}
                           className="p-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30"
-                          title="Reset Password Akun Guru"
-                          aria-label="Reset password"
+                          title="Akun Login Guru (username & password)"
+                          aria-label="Akun login guru"
                         >
                           <KeyRound className="w-3.5 h-3.5" />
                         </button>
@@ -982,42 +959,17 @@ export const GuruPage: React.FC = () => {
         </form>
       </Modal>
 
-      {/* Modal Reset Password Guru (Admin) */}
-      <Modal
-        open={Boolean(resetTarget)}
-        onClose={() => setResetTarget(null)}
-        title="Reset Kata Sandi Guru"
-        subtitle={resetTarget?.nama}
-        maxWidthClass="max-w-md"
-      >
-        <form onSubmit={handleResetPassword} className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold mb-1">Kata Sandi Baru</label>
-            <input
-              type="text"
-              required
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              className="w-full px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono-num"
-            />
-          </div>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setResetTarget(null)}
-              className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium"
-            >
-              Batal
-            </button>
-            <button
-              type="submit"
-              className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold"
-            >
-              Reset Kata Sandi
-            </button>
-          </div>
-        </form>
-      </Modal>
+      {/* Akun login guru (Admin): isi/ubah username & password */}
+      <AccountLoginModal
+        open={Boolean(accTarget)}
+        onClose={() => setAccTarget(null)}
+        role="GURU"
+        entity={accTarget ? {id: accTarget.id, nama: accTarget.nama} : null}
+        existing={accTarget ? state.accounts.find((a) => a.role === 'GURU' && (a.guruId === accTarget.id || a.id === accTarget.userId)) : undefined}
+        accounts={state.accounts}
+        onSave={saveAccount}
+        onError={(m) => showToast(m, 'error')}
+      />
     </div>
   );
 };

@@ -1973,10 +1973,14 @@ export const PanelAdminPage: React.FC = () => {
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold mb-1">Kata Sandi *</label>
+            <label className="block text-xs font-semibold mb-1">
+              Kata Sandi {isNewAcc ? '*' : <span className="font-normal text-slate-500">(kosongkan bila tidak diubah)</span>}
+            </label>
             <input
               type="text"
-              required
+              required={isNewAcc}
+              autoComplete="off"
+              placeholder={isNewAcc ? '' : 'Tidak diubah'}
               value={accForm.password}
               onChange={(e) => setAccForm({...accForm, password: e.target.value})}
               className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-mono-num"

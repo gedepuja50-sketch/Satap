@@ -26,7 +26,8 @@ async function tableNames(): Promise<string[]> {
 async function readOnly<T>(sql: string, params: unknown[] = []): Promise<T[]> {
   const conn = await db.getConnection();
   try {
-    await conn.query('SET SESSION max_execution_time = 5000');
+    // Batas waktu query (MySQL: max_execution_time ms; MariaDB: max_statement_time detik); abaikan bila tidak didukung
+    await conn.query('SET SESSION max_execution_time = 5000').catch(() => conn.query('SET SESSION max_statement_time = 5').catch(() => {}));
     await conn.query('START TRANSACTION READ ONLY');
     const [rows] = await conn.query(sql, params);
     return rows as T[];

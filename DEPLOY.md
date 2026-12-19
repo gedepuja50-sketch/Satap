@@ -37,6 +37,14 @@ Buat Node.js app untuk subdomain tadi:
 
 Catatan: `DATA_DIR` di luar folder aplikasi supaya berkas unggahan tidak tertimpa saat deploy.
 
+### Jika database sudah berisi data (mis. impor `satap.sql` lewat phpMyAdmin)
+Data hasil ekspor dari lokal masih membawa **akun demo dengan password yang diketahui publik** (`admin/admin123`, `guru1/guru123`, dst.). Sebelum aplikasi dibuka ke internet, jalankan sekali di server (SSH, di folder aplikasi setelah deploy pertama):
+```bash
+CONFIRM=1 ADMIN_PASSWORD='password-admin-baru-min-12-karakter' node secure.mjs
+```
+Ini mengganti password `admin`, mengacak password semua akun lain, dan menghapus semua sesi. Setelah itu atur password guru/staf dari Panel Admin → Akun. `AUTO_SEED` tidak perlu diaktifkan karena tabel sudah berisi akun.
+Variabel `DB_*` dibaca dari Environment Variables hPanel (atau file `.env` di application root yang tidak ikut Git).
+
 ## 4. Kunci SSH untuk GitHub Actions
 Di komputer Anda:
 ```bash

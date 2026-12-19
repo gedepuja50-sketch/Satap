@@ -15,7 +15,7 @@ fs.cpSync('dist', path.join(out, 'dist'), {recursive: true});
 
 console.log('> bundle server');
 await build({
-  entryPoints: {server: 'server/index.ts', seed: 'server/seed.ts'},
+  entryPoints: {server: 'server/index.ts', seed: 'server/seed.ts', secure: 'server/secure.ts'},
   outdir: out,
   outExtension: {'.js': '.mjs'},
   bundle: true,

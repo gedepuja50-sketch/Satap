@@ -15,7 +15,8 @@
     "setup": "IF_EMPTY=1 SEED_DEMO=1 tsx server/seed.ts",
     "dev:all": "npm run setup && (tsx watch server/index.ts & vite --port=3000 --host=0.0.0.0 & wait)",
     "db:from-sqlite": "tsx server/migrate-sqlite.ts",
-    "build:release": "node scripts/build-release.mjs"
+    "build:release": "node scripts/build-release.mjs",
+    "db:secure": "tsx server/secure.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

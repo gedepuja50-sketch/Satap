@@ -11,6 +11,51 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  test-api:
+    name: Uji API (PHP + MySQL)
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci
+          MYSQL_DATABASE: satap_ci
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pci"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: '3306'
+      DB_USER: root
+      DB_PASSWORD: ci
+      DB_NAME: satap_ci
+      DATA_DIR: ${{ runner.temp }}/satap-data
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_mysql, mbstring
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - name: Sintaks PHP
+        run: find api -name '*.php' -print0 | xargs -0 -n1 php -l
+      - name: Seed data demo & jalankan server
+        run: |
+          npm run build:seed
+          SEED_DEMO=1 php api/cli.php seed
+          php -d post_max_size=64M -d upload_max_filesize=64M -S 127.0.0.1:3001 api/index.php > "$RUNNER_TEMP/php.log" 2>&1 &
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:3001/api/health && break; sleep 1; done
+      - name: Uji integrasi API
+        run: BASE=http://127.0.0.1:3001 node scripts/api-smoke.mjs
+      - name: Log server (bila gagal)
+        if: failure()
+        run: cat "$RUNNER_TEMP/php.log" || true
+
   build:
     name: Typecheck & build
     runs-on: ubuntu-latest
@@ -29,11 +74,12 @@ jobs:
         with:
           name: release
           path: release/
+          include-hidden-files: true # .htaccess & .user.ini
           retention-days: 7
 
   deploy:
     name: Deploy ke Hostinger
-    needs: build
+    needs: [test-api, build]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     environment: production
@@ -60,21 +106,12 @@ jobs:
           SSH_USER: ${{ secrets.SSH_USER }}
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
         run: |
-          # .env, data/ (unggahan), tmp/ dan node_modules di server TIDAK ikut terhapus
-          rsync -az --delete \
-            --exclude '.env' --exclude 'data/' --exclude 'tmp/' --exclude 'node_modules/' \
+          # DEPLOY_PATH = folder public_html subdomain. Berkas konfigurasi (.env), unggahan (data/) dan
+          # folder bawaan hosting TIDAK ikut terhapus. Tidak perlu restart: PHP membaca berkas baru langsung.
+          rsync -rlz --delete --chmod=D755,F644 \
+            --exclude '.env' --exclude 'data/' --exclude '.well-known/' --exclude 'cgi-bin/' \
             -e "ssh -i ~/.ssh/id_deploy -p ${SSH_PORT:-22} -o StrictHostKeyChecking=yes" \
             release/ "${SSH_USER}@${SSH_HOST}:${DEPLOY_PATH}/"
-
-      - name: Restart aplikasi
-        env:
-          SSH_HOST: ${{ secrets.SSH_HOST }}
-          SSH_PORT: ${{ secrets.SSH_PORT }}
-          SSH_USER: ${{ secrets.SSH_USER }}
-          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
-        run: |
-          ssh -i ~/.ssh/id_deploy -p "${SSH_PORT:-22}" -o StrictHostKeyChecking=yes "${SSH_USER}@${SSH_HOST}" \
-            "cd '${DEPLOY_PATH}' && mkdir -p tmp && touch tmp/restart.txt && (command -v pm2 >/dev/null && pm2 restart satap || true)"
 
       - name: Cek kesehatan (smoke test)
         env:
@@ -84,4 +121,4 @@ jobs:
             if curl -fsS "$APP_URL/api/health" | grep -q '"ok":true'; then echo "OK: $APP_URL"; exit 0; fi
             echo "menunggu aplikasi... ($i)"; sleep 5
           done
-          echo "Aplikasi tidak sehat setelah deploy" >&2; exit 1
+          echo "Aplikasi tidak sehat setelah deploy (cek .env di server & versi PHP >= 8.1)" >&2; exit 1

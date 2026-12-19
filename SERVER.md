@@ -1,42 +1,45 @@
-# Backend Satap (Express + MySQL)
+# Backend Satap (PHP + MySQL/MariaDB)
 
-Database: **MySQL** (mysql2). Konfigurasi di file `.env` (salin dari `.env.example`, file ini tidak masuk Git).
-Berkas unggahan (foto/PDF/video) disimpan di folder `data/uploads/`; metadatanya ada di tabel `files`.
+Backend berupa API PHP (`api/`, PHP 8.1+, PDO) sehingga bisa berjalan di hosting PHP biasa (Hostinger shared) tanpa Node.js.
+Frontend React (Vite) dibangun menjadi berkas statis. Database MySQL/MariaDB; skema dibuat otomatis.
 
-## Menjalankan (lokal, MySQL DBngin di port 9898)
+## Menjalankan di komputer sendiri (MySQL DBngin port 9898)
+Syarat: PHP 8.1+ (ekstensi `pdo_mysql`, `mbstring`; mis. Laravel Herd) dan Node 20+.
 ```bash
-cp .env.example .env            # lalu isi DB_USER / DB_PASSWORD (DB_PORT=9898 untuk DBngin)
+cp .env.example .env              # isi DB_USER / DB_PASSWORD (DB_PORT=9898 untuk DBngin)
 npm install --legacy-peer-deps
-npm run setup                   # membuat database `satap` + tabel + data demo bila masih kosong (tidak menimpa)
-npm run dev:all                 # API :3001 + frontend :3000
+npm run setup                     # buat DB `satap` + tabel + data demo bila masih kosong (tidak menimpa)
+npm run dev:all                   # API PHP :3001 + frontend :3000
 ```
 Login demo: `admin` / `admin123`. Penjelajah database (admin, read-only): `http://localhost:3000/admin/db`.
 
-Tabel juga bisa dilihat langsung di TablePlus/phpMyAdmin pada database `satap`.
+Perintah lain:
+| Perintah | Fungsi |
+|---|---|
+| `npm run server` | hanya API (php -S :3001) |
+| `npm run db:seed` | seed data (menimpa bila `FORCE=1`) |
+| `CONFIRM=1 ADMIN_PASSWORD=... npm run db:secure` | ganti password admin, acak akun lain, hapus sesi |
+| `npm run test:api` | uji integrasi API (butuh server jalan dengan DB demo bersih) |
+| `npm run build:release` | paket siap unggah di `release/` |
 
-### Pindah dari SQLite lama
-Jika sebelumnya sudah ada `data/satap.db` (versi SQLite): `npm run db:from-sqlite` memindahkan semua data & akun ke MySQL.
+## Struktur
+- `api/index.php` — front controller; `api/lib/*.php` — Config, Db (skema), Store, Auth, Permissions, Importer, Viewer, Api (rute)
+- `api/cli.php` — `migrate | seed | secure` (hanya terminal)
+- `api/seed.json` — data awal, dihasilkan dari `src/data/seedData.ts` (`npm run build:seed`, tidak masuk Git)
+- `deploy/htaccess`, `deploy/user.ini` — aturan Apache/LiteSpeed (SPA + routing API) dan batas unggah
 
-### Produksi
-`npm run build && NODE_ENV=production npm run start` (satu proses melayani `dist/` + `/api`; taruh di belakang Nginx/Caddy HTTPS).
-Isi `.env` dengan kredensial MySQL hosting. Seed tanpa demo: `ADMIN_PASSWORD=... npm run db:seed` (tanpa `SEED_DEMO=1`).
-Catatan: `max_allowed_packet` MySQL sebaiknya >= 64M (backup/restore berisi foto base64 bisa besar).
+## Keamanan
+Password bcrypt; sesi acak di cookie httpOnly (Secure di HTTPS) dengan hash di tabel `sessions`; pembatas login 8 gagal/15 menit per IP+username (tabel `login_attempts`); header `X-Requested-With: satap` wajib pada request non-GET (CSRF); hak akses per peran di server (`Permissions.php`); semua query memakai prepared statement.
 
 ## API ringkas
 - `POST /api/auth/login | logout`, `GET /api/auth/me`, `POST /api/auth/change-password`
-- `GET /api/state` — snapshot data (tanpa akun/password, data sensitif disaring per peran)
-- `GET /api/c/:koleksi?periodId=`, `PUT /api/c/:koleksi/:id` (upsert), `DELETE /api/c/:koleksi/:id`
-  koleksi: periods, gurus, stafs, siswas, nilaiRecords, studentRaporExtras, adminGuruEntries, guruCertificates, buildings, assets, prestasis, announcements, financePeriods, financeWorksheets, activityLogs
-- `PUT /api/settings/:key` (schoolProfile, loginConfig, gradeSettings, kepalaSekolah, subjects, ...)
-- `GET/POST/PATCH/DELETE /api/users` (admin)
+- `GET /api/state` — snapshot data (tanpa password, data sensitif disaring per peran)
+- `GET /api/c/:koleksi?periodId=`, `PUT /api/c/:koleksi/:id`, `DELETE /api/c/:koleksi/:id`
+- `POST /api/batch` — banyak operasi sekaligus (atomik); dipakai sinkronisasi frontend (`src/services/sync.ts`)
+- `PUT /api/settings/:key`, `GET/POST/PATCH/DELETE /api/users` (admin)
 - `POST /api/files` (body = bytes, header `Content-Type` + `X-File-Name`), `GET/DELETE /api/files/:id`
-- `GET /api/admin/export`, `POST /api/admin/import` (terima backup JSON lama)
-- Semua request non-GET wajib header `X-Requested-With: satap`.
-
-## Frontend
-Frontend memuat data lewat `/api/state` dan menyimpan perubahan otomatis dengan `services/sync.ts` (diff snapshot -> `POST /api/batch`).
-localStorage/IndexedDB tidak lagi dipakai untuk data (hanya tema). Berkas dan foto besar diunggah ke `/api/files`.
-Pindah dari versi lama: unduh backup JSON dari aplikasi lama (Panel Admin), lalu Restore di versi baru (akun beserta password di-hash saat impor).
+- `GET /api/admin/export`, `POST /api/admin/import`
+- `GET /admin/db`, `/api/admin/db/*` — penjelajah database read-only (admin)
 
 ## Deploy
-CI/CD ke Hostinger: lihat [DEPLOY.md](DEPLOY.md). Paket rilis: `npm run build:release` (hasil di `release/`).
+CI/CD ke Hostinger: lihat [DEPLOY.md](DEPLOY.md).

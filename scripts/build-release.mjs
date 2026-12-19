@@ -1,6 +1,5 @@
-// Membuat folder `release/` siap unggah: frontend (dist/) + server ter-bundle (server.mjs, seed.mjs).
-// Server di-bundle lengkap dengan dependensinya, jadi di hosting TIDAK perlu `npm install`.
-import {build} from 'esbuild';
+// Membuat folder `release/` siap unggah ke root website (public_html subdomain):
+//   index.html + assets/ (frontend)  ·  api/ (backend PHP + seed.json)  ·  .htaccess  ·  .user.ini
 import fs from 'node:fs';
 import path from 'node:path';
 import {execSync} from 'node:child_process';
@@ -11,31 +10,16 @@ fs.mkdirSync(out, {recursive: true});
 
 console.log('> vite build');
 execSync('npx vite build', {stdio: 'inherit'});
-fs.cpSync('dist', path.join(out, 'dist'), {recursive: true});
+fs.cpSync('dist', out, {recursive: true});
 
-console.log('> bundle server');
-await build({
-  entryPoints: {server: 'server/index.ts', seed: 'server/seed.ts', secure: 'server/secure.ts'},
-  outdir: out,
-  outExtension: {'.js': '.mjs'},
-  bundle: true,
-  platform: 'node',
-  format: 'esm',
-  target: 'node20',
-  minify: false,
-  sourcemap: false,
-  logLevel: 'info',
-  banner: {js: "import {createRequire as __cr} from 'node:module'; const require = __cr(import.meta.url);"},
-});
+console.log('> backend PHP');
+execSync('npx tsx scripts/export-seed.ts api/seed.json', {stdio: 'inherit'});
+fs.mkdirSync(path.join(out, 'api'), {recursive: true});
+for (const f of ['index.php', 'cli.php', 'seed.json']) fs.copyFileSync(path.join('api', f), path.join(out, 'api', f));
+fs.cpSync('api/lib', path.join(out, 'api', 'lib'), {recursive: true});
+fs.copyFileSync('deploy/htaccess', path.join(out, '.htaccess'));
+fs.copyFileSync('deploy/user.ini', path.join(out, '.user.ini'));
 
-fs.writeFileSync(
-  path.join(out, 'package.json'),
-  JSON.stringify(
-    {name: 'satap', private: true, type: 'module', scripts: {start: 'node server.mjs'}, engines: {node: '>=20'}},
-    null,
-    2
-  ) + '\n'
-);
 const sha = (() => {
   try {
     return execSync('git rev-parse --short HEAD').toString().trim();
@@ -43,5 +27,5 @@ const sha = (() => {
     return 'unknown';
   }
 })();
-fs.writeFileSync(path.join(out, 'VERSION'), `${sha} ${new Date().toISOString()}\n`);
+fs.writeFileSync(path.join(out, 'api', 'VERSION'), `${sha} ${new Date().toISOString()}\n`);
 console.log(`Rilis siap di ${out} (versi ${sha})`);

@@ -1,0 +1,41 @@
+# Satap: SPA React + API PHP. Dipasang di root website (public_html subdomain).
+Options -Indexes -MultiViews
+DirectoryIndex index.html
+
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "SAMEORIGIN"
+  Header always set Referrer-Policy "same-origin"
+</IfModule>
+
+# Jangan pernah layani file konfigurasi/rahasia
+<FilesMatch "^\.(env|git|user\.ini|schema)|\.(sql|log|md)$">
+  Require all denied
+</FilesMatch>
+
+RewriteEngine On
+
+# Paksa HTTPS (cookie login bertanda Secure)
+RewriteCond %{HTTPS} off
+RewriteCond %{HTTP:X-Forwarded-Proto} !https
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+# API dan penjelajah database -> front controller PHP (folder api/ lainnya tidak bisa diakses langsung)
+RewriteRule ^api/index\.php$ - [L]
+RewriteRule ^(api|admin/db)(/.*)?$ api/index.php [L,QSA]
+
+# Aset ber-hash dari Vite: cache lama
+<IfModule mod_expires.c>
+  ExpiresActive On
+  ExpiresByType text/css "access plus 1 year"
+  ExpiresByType application/javascript "access plus 1 year"
+  ExpiresByType text/javascript "access plus 1 year"
+  ExpiresByType image/png "access plus 1 month"
+  ExpiresByType image/jpeg "access plus 1 month"
+  ExpiresByType image/svg+xml "access plus 1 month"
+</IfModule>
+
+# Halaman React (SPA): semua yang bukan berkas/folder -> index.html
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^ index.html [L]

@@ -1,116 +1,85 @@
-# Deploy Satap ke subdomain Hostinger (CI/CD GitHub Actions)
+# Deploy Satap ke subdomain Hostinger (PHP, tanpa Node.js)
 
-Alur: `git push` ke `main` → GitHub Actions menjalankan typecheck + build → mengirim paket `release/` ke Hostinger lewat SSH/rsync → restart aplikasi → cek `/api/health`.
-Pull request hanya menjalankan typecheck + build (tidak deploy).
+Alur: `git push` ke `main` → GitHub Actions: uji API (PHP+MySQL), typecheck, build → kirim ke Hostinger lewat SSH/rsync → cek `/api/health`.
+Pull request hanya menjalankan uji dan build (tidak deploy).
 
-Paket rilis (`npm run build:release`) berisi `dist/` (frontend) dan `server.mjs` (server **sudah ter-bundle beserta dependensinya**), jadi di hosting **tidak perlu `npm install`**.
+Isi paket rilis (`npm run build:release`): frontend statis (`index.html`, `assets/`), backend `api/` (PHP), `.htaccess`, `.user.ini`.
+Tidak ada proses yang harus di-restart: PHP membaca berkas baru pada request berikutnya.
 
-## 0. Syarat paket Hostinger
-Aplikasi ini punya backend Node.js (Express) + MySQL. Cek di hPanel Anda:
-- **Shared/Business/Cloud:** harus ada menu **Websites → Add website → Node.js Apps** (atau "Node.js") dan akses **SSH**. Kalau menu Node.js tidak ada di paket Anda, paket itu tidak bisa menjalankan aplikasi ini.
-- **VPS:** selalu bisa (lihat bagian "Alternatif VPS" di bawah).
-- MySQL tersedia di semua paket (hPanel → Databases).
+## 1. Syarat di hPanel
+- **Versi PHP 8.2** (atau 8.1+): hPanel → website → **PHP Configuration**. Pastikan ekstensi `pdo_mysql` dan `mbstring` aktif (biasanya sudah).
+- **SSL** aktif untuk subdomain (cookie login bertanda Secure). hPanel → **Keamanan → SSL**.
+- **Akses SSH** aktif (hPanel → **Tingkat lanjut → Akses SSH**). Catat host, port, username.
+- Database MySQL (hPanel → **Database**): nama, user, password.
 
-## 1. Subdomain & SSL
-hPanel → **Domains → Subdomains** → buat, misalnya `sim.domainanda.com`. Aktifkan SSL (gratis). Cookie login ditandai `secure`, jadi aplikasi **wajib diakses lewat HTTPS**.
-
-## 2. Database MySQL
-hPanel → **Databases → Management** → buat database + user. Catat nama database, user, password (Hostinger biasanya memberi awalan seperti `u123456789_`). Host: `localhost`, port `3306`.
-Tabel dibuat otomatis saat aplikasi pertama kali berjalan.
-
-## 3. Aplikasi Node.js di hPanel
-Buat Node.js app untuk subdomain tadi:
-- Versi Node: **22** (minimal 20)
-- Application root: folder tujuan deploy, mis. `domains/sim.domainanda.com/nodejs` (ini nilai `DEPLOY_PATH`)
-- Startup file: **`server.mjs`**
-- Environment variables:
-
-| Variabel | Nilai |
-|---|---|
-| `NODE_ENV` | `production` |
-| `DB_HOST` | `localhost` |
-| `DB_PORT` | `3306` |
-| `DB_USER` / `DB_PASSWORD` / `DB_NAME` | dari langkah 2 |
-| `DATA_DIR` | folder **di luar** application root untuk berkas unggahan, mis. `/home/u123456789/satap-data` (buat foldernya) |
-| `AUTO_SEED` | `1` (hanya untuk start pertama) |
-| `ADMIN_PASSWORD` | password admin awal, **minimal 12 karakter** (hapus variabel ini setelah login pertama) |
-
-Catatan: `DATA_DIR` di luar folder aplikasi supaya berkas unggahan tidak tertimpa saat deploy.
-
-### Jika database sudah berisi data (mis. impor `satap.sql` lewat phpMyAdmin)
-Data hasil ekspor dari lokal masih membawa **akun demo dengan password yang diketahui publik** (`admin/admin123`, `guru1/guru123`, dst.). Sebelum aplikasi dibuka ke internet, jalankan sekali di server (SSH, di folder aplikasi setelah deploy pertama):
-```bash
-CONFIRM=1 ADMIN_PASSWORD='password-admin-baru-min-12-karakter' node secure.mjs
+## 2. Berkas `.env` di server
+Di hPanel → **File Manager**, buka `/home/u365639347/domains/satap.myd4s.online/` (satu tingkat DI ATAS `public_html`) dan buat berkas `.env`
+(isinya sama dengan `.env.hostinger` di komputer Anda):
 ```
-Ini mengganti password `admin`, mengacak password semua akun lain, dan menghapus semua sesi. Setelah itu atur password guru/staf dari Panel Admin → Akun. `AUTO_SEED` tidak perlu diaktifkan karena tabel sudah berisi akun.
-Variabel `DB_*` dibaca dari Environment Variables hPanel (atau file `.env` di application root yang tidak ikut Git).
+DB_HOST=localhost
+DB_PORT=3306
+DB_USER=u365639347_adm_satap
+DB_PASSWORD=...password database...
+DB_NAME=u365639347_satap
+DATA_DIR=/home/u365639347/domains/satap.myd4s.online/satap-data
+```
+Di luar `public_html` berarti tidak bisa diunduh lewat web. `DATA_DIR` (berkas unggahan) juga di luar `public_html`; foldernya dibuat otomatis.
+Deploy tidak pernah menimpa `.env` maupun `data/`.
 
-## 4. Kunci SSH untuk GitHub Actions
-Di komputer Anda:
+## 3. Kunci SSH untuk GitHub Actions
 ```bash
 ssh-keygen -t ed25519 -C "github-actions-satap" -f ~/.ssh/satap_deploy -N ""
+cat ~/.ssh/satap_deploy.pub                       # tempel di hPanel → Akses SSH
+ssh-keyscan -p PORT HOST                          # → secret SSH_KNOWN_HOSTS
+ssh -i ~/.ssh/satap_deploy -p PORT USER@HOST "pwd && ls domains"
 ```
-- Tambahkan isi `~/.ssh/satap_deploy.pub` di hPanel → **Advanced → SSH Access** (SSH keys).
-- Ambil sidik jari server (isi `SSH_KNOWN_HOSTS`): `ssh-keyscan -p <PORT_SSH> <HOST_SSH>` (port & host ada di halaman SSH Access hPanel; di Hostinger shared biasanya port `65002`).
 
-## 5. Secrets di GitHub
-Repo → **Settings → Environments → New environment** bernama `production`, lalu isi:
+## 4. Secrets GitHub
+Repo → **Settings → Environments → New environment** `production`:
 
 | Tipe | Nama | Isi |
 |---|---|---|
-| Secret | `SSH_HOST` | host SSH Hostinger |
-| Secret | `SSH_PORT` | port SSH (mis. `65002`) |
-| Secret | `SSH_USER` | user SSH |
-| Secret | `SSH_PRIVATE_KEY` | isi file `~/.ssh/satap_deploy` (privat) |
+| Secret | `SSH_HOST`, `SSH_PORT`, `SSH_USER` | dari hPanel → Akses SSH |
+| Secret | `SSH_PRIVATE_KEY` | isi `~/.ssh/satap_deploy` (privat) |
 | Secret | `SSH_KNOWN_HOSTS` | keluaran `ssh-keyscan` |
-| Secret | `DEPLOY_PATH` | application root dari langkah 3 |
-| Variable | `APP_URL` | `https://sim.domainanda.com` |
+| Secret | `DEPLOY_PATH` | **`/home/u365639347/domains/satap.myd4s.online/public_html`** |
+| Variable | `APP_URL` | `https://satap.myd4s.online` |
 
-Opsional: aktifkan **Required reviewers** pada environment `production` bila ingin persetujuan manual sebelum deploy.
+`DEPLOY_PATH` harus `public_html` subdomain, bukan folder `nodejs`. Isinya akan disinkronkan penuh (`rsync --delete`), kecuali `.env`, `data/`, `.well-known/`, `cgi-bin/`.
 
-## 6. Deploy pertama
-1. Merge branch kerja ke `main` (atau jalankan workflow manual: Actions → CI/CD → Run workflow).
-2. Tunggu job **Deploy ke Hostinger** hijau.
-3. Buka `https://sim.domainanda.com` → login `admin` dengan `ADMIN_PASSWORD`.
-4. **Hapus** `ADMIN_PASSWORD` (dan `AUTO_SEED`) dari environment variables hPanel, lalu restart app.
-5. Ganti password semua akun dari Panel Admin. Akun lain dibuat dengan password acak: atur ulang lewat Panel Admin → Akun.
+## 5. Deploy pertama
+1. Merge PR ke `main` (atau Actions → CI/CD → Run workflow).
+2. Tunggu job **Deploy ke Hostinger** hijau, lalu buka `https://satap.myd4s.online/api/health` → `{"ok":true}`.
+3. Database yang sudah berisi data (hasil impor `satap.sql`) masih memuat **akun demo** (`admin/admin123`, `guru1/guru123`, dst.).
+   **Segera** amankan lewat SSH (di folder `public_html`):
+   ```bash
+   cd /home/u365639347/domains/satap.myd4s.online/public_html
+   php -v    # harus 8.1+
+   CONFIRM=1 ADMIN_PASSWORD='password-admin-baru-min-12-karakter' php api/cli.php secure
+   ```
+   Ini mengganti password `admin`, mengacak password semua akun lain, dan menghapus semua sesi.
+   Jika `php -v` di SSH lebih rendah dari 8.1, cari versi lain: `ls /opt/alt/php*/usr/bin/php` lalu jalankan dengan jalur itu.
+4. Login `admin` di `https://satap.myd4s.online`, lalu atur ulang password guru/staf di **Panel Admin → Akun**.
 
-Data awal dari AUTO_SEED adalah **data contoh**. Untuk memasukkan data asli: di aplikasi lokal buka Panel Admin → Backup → unduh JSON, lalu di produksi Panel Admin → Restore. (Backup tidak memuat akun; akun produksi tetap.)
+Database kosong (baru)? Isi `.env` dengan `AUTO_SEED=1` dan `ADMIN_PASSWORD=...` (min. 12 karakter): data awal + akun admin dibuat otomatis pada request pertama, lalu **hapus kedua baris itu**.
 
-## 7. Operasional
-- **Rollback:** Actions → CI/CD → Run workflow, pilih commit/tag lama di "Use workflow from".
-- **Backup:** aktifkan backup otomatis hPanel, dan unduh berkala dump MySQL + folder `DATA_DIR`. Backup JSON dari Panel Admin juga bisa dipakai.
-- **Penjelajah DB** `https://…/admin/db` hanya bisa dibaca admin (read-only). Matikan dengan env `DISABLE_DB_VIEWER=1`.
-- **Log:** lihat di hPanel (Node.js app → logs) atau `stderr.log` di application root.
-- **Batas upload:** 50 MB per berkas. Bila ditolak proxy, naikkan batas upload di hosting.
-- Rate limit login (8 gagal / 15 menit per IP+username) disimpan di memori: ikut reset saat restart.
+Tabel dibuat otomatis (termasuk tabel baru `login_attempts`); database dari versi Node sebelumnya kompatibel.
 
-## Alternatif VPS (Hostinger VPS)
-Tanpa hPanel Node.js: pasang Node 22, `pm2`, dan Nginx.
-```bash
-# di VPS, sekali saja
-npm i -g pm2
-mkdir -p /var/www/satap && cd /var/www/satap
-# isi /var/www/satap/.env dengan variabel dari tabel di atas (PORT=3001)
-pm2 start server.mjs --name satap && pm2 save && pm2 startup
-```
-Nginx (`/etc/nginx/sites-available/satap`), lalu `certbot --nginx -d sim.domainanda.com`:
-```nginx
-server {
-  server_name sim.domainanda.com;
-  client_max_body_size 60m;
-  location / {
-    proxy_pass http://127.0.0.1:3001;
-    proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
-  }
-}
-```
-Workflow yang sama bisa dipakai (rsync ke `/var/www/satap`, lalu `pm2 restart satap`).
+## 6. Operasional
+- **Rollback:** Actions → CI/CD → Run workflow, pilih commit lama di "Use workflow from".
+- **Backup:** aktifkan backup hPanel; unduh berkala dump database + folder `satap-data/`. Backup JSON dari Panel Admin → Backup juga bisa dipakai (tanpa akun).
+- **Data asli sekolah:** di aplikasi lokal Panel Admin → Backup → unduh JSON; di produksi Panel Admin → Restore.
+- **Penjelajah DB** `https://…/admin/db` hanya untuk admin (read-only). Matikan: `DISABLE_DB_VIEWER=1` di `.env`.
+- **Log error PHP:** hPanel → **Website → Log error** (atau `error_log` di folder `api/`).
+- **Batas unggah** 50 MB per berkas; `.user.ini` menaikkan `post_max_size` ke 64M. Jika unggahan besar ditolak, cek di hPanel → PHP Configuration bahwa `post_max_size`/`upload_max_filesize` ≥ 64M.
+- **Ganti password database:** hPanel → Database, lalu perbarui `DB_PASSWORD` di `.env` server (tanpa deploy ulang).
 
-## Uji rilis di komputer sendiri
-```bash
-npm run build:release
-cd release && NODE_ENV=production PORT=3111 DB_PORT=9898 DB_USER=root DB_NAME=satap_uji node server.mjs
-```
+## Troubleshooting
+| Gejala | Penyebab umum |
+|---|---|
+| Langkah SSH/rsync gagal | `SSH_KNOWN_HOSTS`/port salah, kunci publik belum ditambahkan di hPanel, `DEPLOY_PATH` tidak ada |
+| `/api/health` 404 atau halaman React muncul | `.htaccess` tidak terkirim/tidak aktif (rsync tanpa berkas tersembunyi) atau server bukan Apache/LiteSpeed |
+| `/api/health` 500 | PHP < 8.1, ekstensi `pdo_mysql` mati, atau `.env` salah (lihat log error) |
+| "Access denied" ke MySQL | `DB_USER`/`DB_PASSWORD`/`DB_NAME` di `.env` server tidak cocok dengan hPanel |
+| Login berhasil lalu langsung keluar | diakses lewat HTTP, bukan HTTPS |
+| Unggahan gagal 413 | `post_max_size` hosting < 64M |

@@ -14,7 +14,8 @@
     "db:seed": "tsx server/seed.ts",
     "setup": "IF_EMPTY=1 SEED_DEMO=1 tsx server/seed.ts",
     "dev:all": "npm run setup && (tsx watch server/index.ts & vite --port=3000 --host=0.0.0.0 & wait)",
-    "db:from-sqlite": "tsx server/migrate-sqlite.ts"
+    "db:from-sqlite": "tsx server/migrate-sqlite.ts",
+    "build:release": "node scripts/build-release.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -45,5 +46,8 @@
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

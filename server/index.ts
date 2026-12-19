@@ -24,11 +24,30 @@ import {importState} from './importState.ts';
 import {dbViewer} from './dbviewer.ts';
 
 await migrate();
+
+// Pemasangan pertama di server (tanpa SSH): bila AUTO_SEED=1 dan belum ada akun sama sekali,
+// buat data awal + akun admin dengan password dari ADMIN_PASSWORD. Tidak pernah menimpa data yang ada.
+if (process.env.AUTO_SEED === '1') {
+  const [rows] = await db.query('SELECT COUNT(*) AS c FROM users');
+  if (Number((rows as any[])[0].c) === 0) {
+    const pw = process.env.ADMIN_PASSWORD || '';
+    if (pw.length < 12) {
+      console.error('AUTO_SEED=1 butuh ADMIN_PASSWORD minimal 12 karakter. Seed dilewati.');
+    } else {
+      const {createInitialSeedState} = await import('../src/data/seedData.ts');
+      const r = await importState(createInitialSeedState() as any, {keepPasswords: false, adminPassword: pw});
+      console.log('AUTO_SEED: data awal dibuat.', r.counts);
+    }
+  }
+}
+
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
 const isProd = process.env.NODE_ENV === 'production';
 
 app.disable('x-powered-by');
+// Di belakang proxy hosting (HTTPS diakhiri di proxy): percayai X-Forwarded-* agar req.ip & cookie secure benar
+if (isProd || process.env.TRUST_PROXY === '1') app.set('trust proxy', 1);
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
@@ -389,7 +408,7 @@ app.post('/api/admin/import', requireAuth, requireAdmin, wrap(async (req, res) =
 }));
 
 // ---------- Penjelajah database (admin, read-only) ----------
-app.use(dbViewer);
+if (process.env.DISABLE_DB_VIEWER !== '1') app.use(dbViewer);
 
 // ---------- Frontend produksi ----------
 if (isProd) {

@@ -37,3 +37,6 @@ Catatan: `max_allowed_packet` MySQL sebaiknya >= 64M (backup/restore berisi foto
 Frontend memuat data lewat `/api/state` dan menyimpan perubahan otomatis dengan `services/sync.ts` (diff snapshot -> `POST /api/batch`).
 localStorage/IndexedDB tidak lagi dipakai untuk data (hanya tema). Berkas dan foto besar diunggah ke `/api/files`.
 Pindah dari versi lama: unduh backup JSON dari aplikasi lama (Panel Admin), lalu Restore di versi baru (akun beserta password di-hash saat impor).
+
+## Deploy
+CI/CD ke Hostinger: lihat [DEPLOY.md](DEPLOY.md). Paket rilis: `npm run build:release` (hasil di `release/`).

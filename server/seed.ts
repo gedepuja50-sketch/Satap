@@ -7,6 +7,10 @@ import {db} from './db.ts';
 
 migrate();
 const existing = Number((db.prepare('SELECT COUNT(*) AS c FROM users').get() as any).c);
+if (existing > 0 && process.env.IF_EMPTY === '1') {
+  console.log('Database sudah berisi data, seed dilewati.');
+  process.exit(0);
+}
 if (existing > 0 && process.env.FORCE !== '1') {
   console.error('Database sudah berisi data. Jalankan ulang dengan FORCE=1 untuk menimpa.');
   process.exit(1);

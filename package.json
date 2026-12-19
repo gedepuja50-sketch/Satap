@@ -11,7 +11,9 @@
     "lint": "tsc --noEmit",
     "server": "tsx watch server/index.ts",
     "start": "NODE_ENV=production tsx server/index.ts",
-    "db:seed": "tsx server/seed.ts"
+    "db:seed": "tsx server/seed.ts",
+    "setup": "IF_EMPTY=1 SEED_DEMO=1 tsx server/seed.ts",
+    "dev:all": "npm run setup && (tsx watch server/index.ts & vite --port=3000 --host=0.0.0.0 & wait)"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

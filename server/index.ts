@@ -21,6 +21,7 @@ import {
 import {canRead, canWrite, filterRead} from './permissions.ts';
 import {assembleState, deleteRecord, getRecord, getSetting, listCollection, setSetting, transaction, upsertRecord} from './store.ts';
 import {importState} from './importState.ts';
+import {dbViewer} from './dbviewer.ts';
 
 migrate();
 const app = express();
@@ -380,6 +381,9 @@ app.post('/api/admin/import', requireAuth, requireAdmin, wrap((req, res) => {
   const out = importState(candidate, {keepPasswords: true});
   res.json({ok: true, counts: out.counts});
 }));
+
+// ---------- Penjelajah database (admin, read-only) ----------
+app.use(dbViewer);
 
 // ---------- Frontend produksi ----------
 if (isProd) {
